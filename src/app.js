@@ -24,6 +24,7 @@ import rulesModule from './modules/rules/index.js';
 import importerModule from './modules/importer/index.js';
 import captureModule from './modules/capture/index.js';
 import { syncBridgeNow } from './modules/capture/autoSync.js';
+import { pullCloudSync, scheduleCloudPush } from './modules/settings/cloudSync.js';
 import settingsModule from './modules/settings/index.js';
 
 const ALL_MODULES = [
@@ -276,8 +277,11 @@ async function boot() {
     }
   });
 
-  eventBus.on('data:changed', () => {
+  eventBus.on('data:changed', (payload) => {
     state.invalidateSnapshot();
+    if (!payload?.fromCloudSync) {
+      scheduleCloudPush(ctx, 2500);
+    }
   });
 
   const urlIntent = await handleIncomingUrlParams();
@@ -308,15 +312,19 @@ async function boot() {
 
   registerServiceWorker();
 
-  // Background auto-sync on boot & when app returns to foreground (throttled >= 60s)
+  // Background auto-sync (Drive PC<->Mobile + Capture Inbox) on boot & foreground
   let lastAutoSyncMs = 0;
   const runBackgroundSync = async () => {
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
-    if (Date.now() - lastAutoSyncMs < 60000) return;
+    if (Date.now() - lastAutoSyncMs < 30000) return;
     lastAutoSyncMs = Date.now();
     try {
-      const res = await syncBridgeNow(ctx, { silent: true });
-      if (res?.ok && (res.autoApproved > 0 || res.pending > 0)) {
+      const pullRes = await pullCloudSync(ctx, { silent: true });
+      if (pullRes?.ok && pullRes.updated) {
+        await ctx.refresh();
+      }
+      const capRes = await syncBridgeNow(ctx, { silent: true });
+      if (capRes?.ok && (capRes.autoApproved > 0 || capRes.pending > 0)) {
         await ctx.refresh();
       }
     } catch {

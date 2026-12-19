@@ -35,6 +35,7 @@ function openDebtFormSheet(ctx, existingDebt, onSaved) {
     balanceOverride: null,
     monthlyInstallment: 0,
     remainingInstallmentsOverride: null,
+    startMonth: '',
     endMonth: ctx.format.addMonths(ctx.format.currentMonthISO(), 6),
     liberationAmount: null,
     active: true,
@@ -65,9 +66,13 @@ function openDebtFormSheet(ctx, existingDebt, onSaved) {
         </select>
       </div>
       <div class="field">
-        <label class="label" for="debt-end">Mes de término</label>
-        <input id="debt-end" class="input" type="month" value="${esc(d.endMonth || '')}" />
+        <label class="label" for="debt-start">Mes de inicio (opc.)</label>
+        <input id="debt-start" class="input" type="month" value="${esc(d.startMonth || '')}" />
       </div>
+    </div>
+    <div class="field">
+      <label class="label" for="debt-end">Mes de término</label>
+      <input id="debt-end" class="input" type="month" value="${esc(d.endMonth || '')}" />
     </div>
     <div class="grid-2" style="gap:8px;">
       <div class="field">
@@ -136,10 +141,12 @@ function openDebtFormSheet(ctx, existingDebt, onSaved) {
     const libRaw = body.querySelector('#debt-liberation').value.trim();
     const remRaw = body.querySelector('#debt-rem-ov').value.trim();
 
+    const startVal = body.querySelector('#debt-start').value.trim();
     const record = {
       ...d,
       name,
       scope: body.querySelector('#debt-scope').value,
+      startMonth: startVal || null,
       endMonth: body.querySelector('#debt-end').value || ctx.format.currentMonthISO(),
       totalAmount,
       paidAmount,
@@ -268,9 +275,10 @@ function openPayInstallmentSheet(ctx, debt, accounts, currency, onSaved) {
   });
 }
 
-function renderDebtCard(debt, currency, esc, fmt, charts) {
+function renderDebtCard(debt, currency, esc, fmt, charts, currentYM) {
   const m = computeDebtMetrics(debt);
   const done = m.balance <= 0 || debt.active === false;
+  const isFuture = !done && Boolean(debt.startMonth && String(debt.startMonth) > currentYM);
   return `
     <div class="card stack" style="gap:10px; ${done ? 'opacity:0.75;' : ''}">
       <div class="row space-between" style="align-items:flex-start; gap:8px;">
@@ -278,6 +286,7 @@ function renderDebtCard(debt, currency, esc, fmt, charts) {
           <div class="row" style="gap:6px; align-items:center; flex-wrap:wrap;">
             <strong style="font-size:0.96rem;">${esc(debt.name)}</strong>
             <span class="badge">${debt.scope === 'personal' ? 'Personal' : 'Hogar'}</span>
+            ${isFuture ? `<span class="badge badge-warning">Inicia ${esc(formatMonthShort(debt.startMonth))}</span>` : ''}
             ${done ? '<span class="badge badge-income">Pagada</span>' : ''}
           </div>
           <span class="muted text-xs">
@@ -391,10 +400,11 @@ export default {
       const esc = ctx.format.escapeHtml;
       const fmt = (c) => ctx.format.formatMoney(c, currency);
 
-      const totals = computeDebtTotals(debts);
+      const nowYM = ctx.format.currentMonthISO();
+      const totals = computeDebtTotals(debts, nowYM);
       const defaultSurplus = getBaseSurplusFromPlan(plan, debts);
       const baseSurplus = customSurplusOverride !== null ? customSurplusOverride : defaultSurplus;
-      const schedule = computeLiberationSchedule(debts, baseSurplus, ctx.format.currentMonthISO());
+      const schedule = computeLiberationSchedule(debts, baseSurplus, nowYM);
 
       const sharedDebts = debts.filter((d) => d.scope !== 'personal');
       const personalDebts = debts.filter((d) => d.scope === 'personal');
@@ -402,8 +412,8 @@ export default {
       const chartItems = schedule.map((step, idx) => ({
         label: idx === 0 ? 'Ahora' : step.label,
         value: Math.max(0, step.surplusCents),
-        color: idx === 0 ? '#64748b' : idx === schedule.length - 1 ? '#16a34a' : '#2563eb',
-        sublabel: idx === 0 ? 'Base' : `+${fmt(step.freedCents)}`,
+        color: idx === 0 ? '#64748b' : step.freedCents < 0 ? '#f59e0b' : idx === schedule.length - 1 ? '#16a34a' : '#2563eb',
+        sublabel: idx === 0 ? 'Base' : `${step.freedCents > 0 ? '+' : ''}${fmt(step.freedCents)}`,
       }));
 
       container.innerHTML = `
@@ -420,7 +430,7 @@ export default {
             ${ctx.ui.renderKpiCard({ label: 'Total Deuda', value: fmt(totals.totalDebt), sublabel: `${debts.length} registradas`, icon: 'credit-card' })}
             ${ctx.ui.renderKpiCard({ label: 'Pagado a la fecha', value: fmt(totals.totalPaid), sublabel: `${totals.overallProgressPct}% de avance`, accent: 'success', icon: 'check' })}
             ${ctx.ui.renderKpiCard({ label: 'Saldo Pendiente', value: fmt(totals.totalBalance), sublabel: `${totals.activeCount} activas`, accent: 'danger', icon: 'alert-triangle' })}
-            ${ctx.ui.renderKpiCard({ label: 'Cuota Mensual', value: fmt(totals.totalMonthly), sublabel: `Hogar ${fmt(totals.totalMonthlyShared)}`, icon: 'calendar' })}
+            ${ctx.ui.renderKpiCard({ label: 'Cuota Mensual', value: fmt(totals.totalMonthly), sublabel: totals.deferredMonthly > 0 ? `+ ${fmt(totals.deferredMonthly)} diferida` : `Hogar ${fmt(totals.totalMonthlyShared)}`, icon: 'calendar' })}
           </div>
 
           <!-- Calendario de Liberación -->
@@ -457,7 +467,7 @@ export default {
                     <tr style="border-bottom:1px solid var(--border, #e5e7eb); ${idx === schedule.length - 1 && idx > 0 ? 'font-weight:700;' : ''}">
                       <td style="padding:8px 6px; white-space:nowrap;">${esc(row.label)}</td>
                       <td style="padding:8px 6px;">${esc(row.debtName)}</td>
-                      <td style="padding:8px 6px; text-align:right; font-variant-numeric:tabular-nums;" class="${row.freedCents > 0 ? 'amount-pos' : 'muted'}">
+                      <td style="padding:8px 6px; text-align:right; font-variant-numeric:tabular-nums;" class="${row.freedCents > 0 ? 'amount-pos' : row.freedCents < 0 ? 'amount-neg' : 'muted'}">
                         ${row.freedCents > 0 ? '+' : ''}${esc(fmt(row.freedCents))}
                       </td>
                       <td style="padding:8px 6px; text-align:right; font-variant-numeric:tabular-nums; font-weight:600;">
@@ -481,7 +491,7 @@ export default {
               <section class="stack" style="gap:10px;">
                 <h3 style="margin:0; font-size:0.98rem;">Deudas del Hogar (${sharedDebts.length})</h3>
                 <div class="grid-2" style="gap:10px;">
-                  ${sharedDebts.map((d) => renderDebtCard(d, currency, esc, fmt, ctx.charts)).join('')}
+                  ${sharedDebts.map((d) => renderDebtCard(d, currency, esc, fmt, ctx.charts, nowYM)).join('')}
                 </div>
               </section>
 
@@ -489,7 +499,7 @@ export default {
                 <section class="stack" style="gap:10px;">
                   <h3 style="margin:0; font-size:0.98rem;">Deudas Personales (${personalDebts.length})</h3>
                   <div class="grid-2" style="gap:10px;">
-                    ${personalDebts.map((d) => renderDebtCard(d, currency, esc, fmt, ctx.charts)).join('')}
+                    ${personalDebts.map((d) => renderDebtCard(d, currency, esc, fmt, ctx.charts, nowYM)).join('')}
                   </div>
                 </section>
               ` : ''}

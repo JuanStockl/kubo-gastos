@@ -4,6 +4,7 @@
  */
 
 import { encryptBackup, decryptBackup } from './cryptoBackup.js';
+import { pullCloudSync, pushCloudSync, getOrCreateDeviceId } from './cloudSync.js';
 
 const CURRENCY_PRESETS = [
   { code: 'ARS', symbol: '$', locale: 'es-AR', decimals: 2, label: 'ARS $ (Argentina)' },
@@ -90,6 +91,7 @@ export default {
       const currency = snapshot.currency || { symbol: '$', code: 'ARS', locale: 'es-AR', decimals: 2 };
       const theme = snapshot.theme || 'system';
       const bridge = snapshot.settings?.bridge || { url: '', token: '' };
+      const cloudSync = snapshot.settings?.cloudSync || { enabled: false, passphrase: '', lastPushedAt: null, lastPulledAt: null };
       const categories = [...snapshot.categories].sort((a, b) => (a.order ?? 99) - (b.order ?? 99));
 
       container.innerHTML = `
@@ -214,14 +216,36 @@ export default {
               </label>
             </div>
             <div class="divider"></div>
-            <div class="space-between" style="flex-wrap:wrap; gap:10px;">
-              <div>
-                <div class="font-semibold text-sm">Google Drive (vía Apps Script Bridge)</div>
-                <div class="muted text-xs">${bridge.url ? 'Puente configurado. Se sube siempre cifrado con tu contraseña.' : 'Configurá primero tu URL y token en el módulo Captura.'}</div>
+            <div class="stack-sm">
+              <div class="space-between" style="flex-wrap:wrap; gap:10px;">
+                <div>
+                  <div class="font-semibold text-sm">Google Drive (vía Apps Script Bridge)</div>
+                  <div class="muted text-xs">${bridge.url ? 'Puente configurado. Se sube siempre cifrado con tu contraseña.' : 'Configurá primero tu URL y token en el módulo Captura.'}</div>
+                </div>
+                <div class="row-wrap">
+                  <button type="button" class="btn btn-sm" id="btn-drive-push" ${!bridge.url ? 'disabled' : ''}>Subir cifrado a Drive</button>
+                  <button type="button" class="btn btn-sm" id="btn-drive-pull" ${!bridge.url ? 'disabled' : ''}>Restaurar desde Drive</button>
+                </div>
               </div>
-              <div class="row-wrap">
-                <button type="button" class="btn btn-sm" id="btn-drive-push" ${!bridge.url ? 'disabled' : ''}>Subir cifrado a Drive</button>
-                <button type="button" class="btn btn-sm" id="btn-drive-pull" ${!bridge.url ? 'disabled' : ''}>Restaurar desde Drive</button>
+
+              <div class="card-subtle stack-sm" style="margin-top:8px;">
+                <label class="row" style="gap:8px; align-items:center; font-size:0.86rem; cursor:pointer;">
+                  <input id="chk-cloud-autosync" type="checkbox" ${cloudSync.enabled ? 'checked' : ''} ${!bridge.url ? 'disabled' : ''} />
+                  <span><strong>Sincronización automática PC ↔ Celular</strong> (Google Drive cifrado)</span>
+                </label>
+                <div class="row-wrap" style="align-items:flex-end; gap:8px;">
+                  <div class="field" style="flex:1; min-width:160px;">
+                    <label class="label" for="input-cloud-pass">Clave de cifrado compartida</label>
+                    <input class="input" id="input-cloud-pass" type="password" value="${esc(cloudSync.passphrase || '')}" placeholder="Mínimo 4 caracteres" ${!bridge.url ? 'disabled' : ''} />
+                  </div>
+                  <button type="button" class="btn btn-sm" id="btn-save-autosync" ${!bridge.url ? 'disabled' : ''}>Guardar Auto-Sync</button>
+                  <button type="button" class="btn btn-sm btn-primary" id="btn-run-autosync" ${!bridge.url ? 'disabled' : ''}>Sincronizar ahora</button>
+                </div>
+                <div class="muted text-xs">
+                  ${cloudSync.lastPushedAt ? `Última subida: ${esc(new Date(cloudSync.lastPushedAt).toLocaleString('es-CL'))}` : 'Sin subida reciente'}
+                  ·
+                  ${cloudSync.lastPulledAt ? `Última descarga: ${esc(new Date(cloudSync.lastPulledAt).toLocaleString('es-CL'))}` : 'Sin descarga reciente'}
+                </div>
               </div>
             </div>
           </section>
@@ -450,6 +474,45 @@ export default {
           ctx.refresh?.();
         } catch (err) {
           ctx.modal.showToast(`Error al restaurar: ${err.message}`, 'error', 4500);
+        }
+      });
+
+      // Auto-Sync PC <-> Celular
+      container.querySelector('#btn-save-autosync')?.addEventListener('click', async () => {
+        const enabled = container.querySelector('#chk-cloud-autosync')?.checked === true;
+        const passphrase = container.querySelector('#input-cloud-pass')?.value || '';
+        if (enabled && passphrase.length < 4) {
+          ctx.modal.showToast('Ingresá una clave de al menos 4 caracteres.', 'warning');
+          return;
+        }
+        const deviceId = await getOrCreateDeviceId(ctx.db);
+        await ctx.db.setSetting('cloudSync', {
+          ...cloudSync,
+          enabled,
+          passphrase,
+          deviceId,
+        });
+        ctx.modal.showToast(
+          enabled ? 'Auto-Sync PC ↔ Celular activado' : 'Auto-Sync desactivado',
+          'success'
+        );
+        draw();
+      });
+
+      container.querySelector('#btn-run-autosync')?.addEventListener('click', async () => {
+        const passphrase = container.querySelector('#input-cloud-pass')?.value || cloudSync.passphrase || '';
+        if (!passphrase || passphrase.length < 4) {
+          ctx.modal.showToast('Ingresá la clave de cifrado compartida.', 'warning');
+          return;
+        }
+        const pullRes = await pullCloudSync(ctx, { force: false, silent: false, passphraseOverride: passphrase });
+        if (pullRes?.ok && pullRes.updated) {
+          ctx.refresh?.();
+          return;
+        }
+        if (pullRes?.empty || (pullRes?.ok && !pullRes.updated)) {
+          await pushCloudSync(ctx, { silent: false, passphraseOverride: passphrase });
+          draw();
         }
       });
 

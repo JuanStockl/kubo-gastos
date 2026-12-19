@@ -108,4 +108,50 @@ export async function runTests(t) {
     a.equal(items[2].amount, 31200000);
     a.equal(items[2].paymentMethod, 'transfer');
   });
+
+  await t.test('debts with future startMonth defer monthly quota and show start/end in liberation schedule', (a) => {
+    const debts = [
+      {
+        id: 'd_now',
+        name: 'Corto Plazo',
+        scope: 'hogar',
+        totalAmount: 30000000,
+        paidAmount: 0,
+        monthlyInstallment: 15000000,
+        endMonth: '2027-02',
+        active: true,
+      },
+      {
+        id: 'd_future',
+        name: 'Nuevo Crédito',
+        scope: 'hogar',
+        totalAmount: 165369600,
+        paidAmount: 0,
+        monthlyInstallment: 4593600,
+        startMonth: '2027-02',
+        endMonth: '2030-01',
+        active: true,
+      },
+    ];
+
+    const totals = computeDebtTotals(debts, '2026-12');
+    a.equal(totals.activeCount, 2);
+    a.equal(totals.totalMonthly, 15000000, 'future debt must not inflate current monthly total');
+    a.equal(totals.deferredMonthly, 4593600);
+
+    const sched = computeLiberationSchedule(debts, 19550000, '2026-12');
+    a.equal(sched.length, 4);
+    a.equal(sched[0].surplusCents, 19550000);
+    // 2027-02 end before start: +150.000 then -45.936 -> net +104.064
+    a.equal(sched[1].month, '2027-02');
+    a.equal(sched[1].kind, 'end');
+    a.equal(sched[1].freedCents, 15000000);
+    a.equal(sched[2].month, '2027-02');
+    a.equal(sched[2].kind, 'start');
+    a.equal(sched[2].freedCents, -4593600);
+    a.equal(sched[2].surplusCents, 19550000 + 15000000 - 4593600);
+    a.equal(sched[3].month, '2030-01');
+    a.equal(sched[3].kind, 'end');
+    a.equal(sched[3].surplusCents, 19550000 + 15000000);
+  });
 }
