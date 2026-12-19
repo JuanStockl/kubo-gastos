@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" type="image/svg+xml" href="../assets/icons/icon.svg" />
+  <title>RUNNING</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #0f172a;
+      --panel: #1e293b;
+      --border: #334155;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --pass: #22c55e;
+      --fail: #ef4444;
+      --accent: #38bdf8;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 20px;
+      font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+    h1 { margin: 0 0 6px; font-size: 1.4rem; }
+    .subtitle { color: var(--muted); font-size: 0.9rem; margin-bottom: 16px; }
+    .banner {
+      padding: 12px 16px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--panel);
+      margin-bottom: 18px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 16px;
+      align-items: center;
+      font-variant-numeric: tabular-nums;
+    }
+    .banner.pass { border-color: var(--pass); }
+    .banner.fail { border-color: var(--fail); }
+    .stat { font-weight: 600; }
+    .stat.pass { color: var(--pass); }
+    .stat.fail { color: var(--fail); }
+    .suite {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      margin-bottom: 14px;
+      overflow: hidden;
+    }
+    .suite-header {
+      padding: 10px 14px;
+      font-weight: 600;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      background: rgba(255, 255, 255, 0.03);
+    }
+    .test-row {
+      padding: 8px 14px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      font-size: 0.9rem;
+    }
+    .test-row:last-child { border-bottom: none; }
+    .test-title { display: flex; align-items: center; gap: 8px; }
+    .badge {
+      font-size: 0.72rem;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 999px;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+    }
+    .badge.pass { background: rgba(34, 197, 94, 0.18); color: #86efac; }
+    .badge.fail { background: rgba(239, 68, 68, 0.22); color: #fca5a5; }
+    .error-detail {
+      margin: 4px 0 2px 54px;
+      padding: 8px 10px;
+      border-radius: 6px;
+      background: rgba(239, 68, 68, 0.1);
+      color: #fecaca;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.78rem;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    #test-summary {
+      margin-top: 16px;
+      padding: 10px 12px;
+      background: #020617;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.78rem;
+      color: var(--accent);
+      white-space: pre-wrap;
+      word-break: break-all;
+    }
+  </style>
+</head>
+<body>
+  <h1>Kubo — Suite de Pruebas Unitarias</h1>
+  <div class="subtitle">Native ES Modules · Zero-build · IndexedDB · Web Crypto · Parsers</div>
+  <div id="status-banner" class="banner">Ejecutando pruebas...</div>
+  <div id="report"></div>
+  <pre id="test-summary">KUBO_TEST_SUMMARY:{"status":"running"}</pre>
+
+  <script type="module">
+    function createAssert() {
+      const formatVal = (v) => {
+        try {
+          if (v === undefined) return 'undefined';
+          if (typeof v === 'number' && Number.isNaN(v)) return 'NaN';
+          return JSON.stringify(v);
+        } catch {
+          return String(v);
+        }
+      };
+
+      const deepEqual = (a, b) => {
+        if (Object.is(a, b)) return true;
+        if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false;
+        if (Array.isArray(a) !== Array.isArray(b)) return false;
+        if (Array.isArray(a)) {
+          if (a.length !== b.length) return false;
+          return a.every((item, i) => deepEqual(item, b[i]));
+        }
+        const ka = Object.keys(a);
+        const kb = Object.keys(b);
+        if (ka.length !== kb.length) return false;
+        return ka.every((k) => Object.prototype.hasOwnProperty.call(b, k) && deepEqual(a[k], b[k]));
+      };
+
+      return {
+        ok(value, msg) {
+          if (!value) throw new Error(msg || `Expected truthy value, got ${formatVal(value)}`);
+        },
+        equal(actual, expected, msg) {
+          if (!Object.is(actual, expected)) {
+            throw new Error(msg ? `${msg} (expected ${formatVal(expected)}, got ${formatVal(actual)})` : `Expected ${formatVal(expected)}, got ${formatVal(actual)}`);
+          }
+        },
+        notEqual(actual, expected, msg) {
+          if (Object.is(actual, expected)) {
+            throw new Error(msg ? `${msg} (did not expect ${formatVal(expected)})` : `Did not expect ${formatVal(expected)}`);
+          }
+        },
+        deepEqual(actual, expected, msg) {
+          if (!deepEqual(actual, expected)) {
+            throw new Error(msg ? `${msg}\nExpected: ${formatVal(expected)}\nActual:   ${formatVal(actual)}` : `Expected: ${formatVal(expected)}\nActual:   ${formatVal(actual)}`);
+          }
+        },
+        includes(container, item, msg) {
+          const ok = typeof container === 'string'
+            ? container.includes(item)
+            : Array.isArray(container)
+              ? container.includes(item)
+              : false;
+          if (!ok) {
+            throw new Error(msg || `Expected ${formatVal(container)} to include ${formatVal(item)}`);
+          }
+        },
+        match(str, regex, msg) {
+          if (!regex.test(String(str ?? ''))) {
+            throw new Error(msg || `Expected ${formatVal(str)} to match ${regex}`);
+          }
+        },
+        async rejects(fn, msg) {
+          let threw = false;
+          try {
+            await fn();
+          } catch {
+            threw = true;
+          }
+          if (!threw) {
+            throw new Error(msg || 'Expected async function to reject, but it resolved');
+          }
+        },
+        throws(fn, msg) {
+          let threw = false;
+          try {
+            fn();
+          } catch {
+            threw = true;
+          }
+          if (!threw) {
+            throw new Error(msg || 'Expected function to throw, but it succeeded');
+          }
+        },
+      };
+    }
+
+    const assert = createAssert();
+
+    const TEST_FILES = [
+      { name: 'ledger.test.js', path: './ledger.test.js' },
+      { name: 'cardCycle.test.js', path: './cardCycle.test.js' },
+      { name: 'rules.test.js', path: './rules.test.js' },
+      { name: 'parsers.test.js', path: './parsers.test.js' },
+      { name: 'budgets_recurring.test.js', path: './budgets_recurring.test.js' },
+      { name: 'debts_scotiabank.test.js', path: './debts_scotiabank.test.js' },
+    ];
+
+    const suites = [];
+    const failures = [];
+    let total = 0;
+    let passed = 0;
+    let failed = 0;
+
+    const escapeText = (s) => String(s ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+
+    for (const file of TEST_FILES) {
+      const suiteRecord = { name: file.name, tests: [], passed: 0, failed: 0 };
+      suites.push(suiteRecord);
+
+      const t = {
+        assert,
+        async test(name, fn) {
+          total += 1;
+          const started = performance.now();
+          try {
+            await fn(assert);
+            const ms = Math.round(performance.now() - started);
+            passed += 1;
+            suiteRecord.passed += 1;
+            suiteRecord.tests.push({ name, ok: true, ms });
+          } catch (err) {
+            const ms = Math.round(performance.now() - started);
+            const message = err && err.stack ? err.stack : String(err);
+            failed += 1;
+            suiteRecord.failed += 1;
+            suiteRecord.tests.push({ name, ok: false, ms, error: message });
+            failures.push({ suite: file.name, test: name, error: String(err?.message || err) });
+          }
+        },
+      };
+
+      try {
+        const mod = await import(file.path);
+        if (typeof mod.runTests !== 'function') {
+          throw new Error(`Module ${file.name} does not export runTests(t)`);
+        }
+        await mod.runTests(t);
+      } catch (err) {
+        total += 1;
+        failed += 1;
+        suiteRecord.failed += 1;
+        const message = err && err.stack ? err.stack : String(err);
+        suiteRecord.tests.push({ name: '[module load]', ok: false, ms: 0, error: message });
+        failures.push({ suite: file.name, test: '[module load]', error: String(err?.message || err) });
+      }
+    }
+
+    const results = { total, passed, failed, failures };
+    window.__TEST_RESULTS__ = results;
+    window.__TEST_DONE__ = true;
+    document.title = failed === 0 && total > 0 ? 'PASS' : 'FAIL';
+
+    const banner = document.getElementById('status-banner');
+    banner.className = `banner ${failed === 0 && total > 0 ? 'pass' : 'fail'}`;
+    banner.innerHTML = `
+      <span class="stat">${failed === 0 && total > 0 ? '✅ PASS' : '❌ FAIL'}</span>
+      <span class="stat">Total: ${total}</span>
+      <span class="stat pass">Passed: ${passed}</span>
+      <span class="stat fail">Failed: ${failed}</span>
+    `;
+
+    const reportEl = document.getElementById('report');
+    reportEl.innerHTML = suites.map((s) => `
+      <section class="suite">
+        <div class="suite-header">
+          <span>${escapeText(s.name)}</span>
+          <span class="${s.failed ? 'stat fail' : 'stat pass'}">${s.passed}/${s.passed + s.failed}</span>
+        </div>
+        ${s.tests.map((test) => `
+          <div class="test-row">
+            <div class="test-title">
+              <span class="badge ${test.ok ? 'pass' : 'fail'}">${test.ok ? 'PASS' : 'FAIL'}</span>
+              <span>${escapeText(test.name)}</span>
+              <span style="color:var(--muted);margin-left:auto;font-size:0.78rem">${test.ms}ms</span>
+            </div>
+            ${test.ok ? '' : `<div class="error-detail">${escapeText(test.error)}</div>`}
+          </div>
+        `).join('')}
+      </section>
+    `).join('');
+
+    const summaryText = `KUBO_TEST_SUMMARY:${JSON.stringify(results)}`;
+    document.getElementById('test-summary').textContent = summaryText;
+    console.log(summaryText);
+  </script>
+</body>
+</html>

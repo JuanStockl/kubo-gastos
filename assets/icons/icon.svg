@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Kubo">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0f766e"/>
+      <stop offset="55%" stop-color="#0d9488"/>
+      <stop offset="100%" stop-color="#14b8a6"/>
+    </linearGradient>
+    <linearGradient id="topFace" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#ccfbf1"/>
+    </linearGradient>
+    <linearGradient id="leftFace" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#99f6e4"/>
+      <stop offset="100%" stop-color="#5eead4"/>
+    </linearGradient>
+    <linearGradient id="rightFace" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#2dd4bf"/>
+      <stop offset="100%" stop-color="#0f766e"/>
+    </linearGradient>
+  </defs>
+  <rect x="0" y="0" width="512" height="512" rx="112" fill="url(#bg)"/>
+  <!-- Isometric cube symbolizing modular Kubo -->
+  <g transform="translate(256, 256)">
+    <!-- Soft shadow -->
+    <ellipse cx="0" cy="148" rx="112" ry="22" fill="#042f2e" opacity="0.22"/>
+    <!-- Top face -->
+    <polygon points="0,-138 122,-68 0,2 -122,-68" fill="url(#topFace)"/>
+    <!-- Left face -->
+    <polygon points="-122,-68 0,2 0,136 -122,66" fill="url(#leftFace)"/>
+    <!-- Right face -->
+    <polygon points="0,2 122,-68 122,66 0,136" fill="url(#rightFace)"/>
+    <!-- Crisp inner K / modular division accent -->
+    <line x1="0" y1="2" x2="0" y2="136" stroke="#ffffff" stroke-width="4" stroke-opacity="0.65"/>
+    <line x1="-122" y1="-68" x2="0" y2="2" stroke="#ffffff" stroke-width="4" stroke-opacity="0.65"/>
+    <line x1="122" y1="-68" x2="0" y2="2" stroke="#ffffff" stroke-width="4" stroke-opacity="0.65"/>
+    <!-- Subtle inner coin/dot -->
+    <circle cx="0" cy="-68" r="24" fill="#0f766e" opacity="0.88"/>
+    <circle cx="0" cy="-68" r="10" fill="#5eead4"/>
+  </g>
+</svg>

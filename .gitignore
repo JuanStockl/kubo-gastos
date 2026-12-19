@@ -1,0 +1,10 @@
+# Private real financial data (NEVER commit to Git!)
+private/
+*.kubo.enc
+kubo-juan-*.json
+
+# Python / OS / Editor
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db

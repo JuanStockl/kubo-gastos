@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover"
+    />
+    <title>Kubo — Control de Gastos</title>
+    <meta
+      name="description"
+      content="Kubo: control personal de gastos modular y local-first. Tarjetas, cuotas, débito, transferencias, presupuestos y suscripciones."
+    />
+    <meta name="theme-color" content="#0d9488" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0b1220" media="(prefers-color-scheme: dark)" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Kubo" />
+
+    <link rel="manifest" href="./manifest.json" />
+    <link rel="icon" type="image/svg+xml" href="./assets/icons/icon.svg" />
+    <link rel="apple-touch-icon" href="./assets/icons/icon-192.png" />
+
+    <link rel="stylesheet" href="./src/styles/tokens.css" />
+    <link rel="stylesheet" href="./src/styles/base.css" />
+    <link rel="stylesheet" href="./src/styles/components.css" />
+  </head>
+  <body>
+    <div id="app" class="kubo-app">
+      <div class="boot-splash" role="status" aria-live="polite">
+        <img src="./assets/icons/icon.svg" alt="Kubo" width="64" height="64" />
+        <p>Cargando Kubo...</p>
+      </div>
+    </div>
+
+    <div id="kubo-toasts" class="toast-container" aria-live="polite" aria-atomic="true"></div>
+
+    <noscript>
+      <div style="padding:2rem;text-align:center;font-family:system-ui,sans-serif;">
+        Kubo necesita JavaScript habilitado para funcionar de forma local en tu navegador.
+      </div>
+    </noscript>
+
+    <script type="module" src="./src/app.js"></script>
+  </body>
+</html>
