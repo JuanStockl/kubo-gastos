@@ -3,6 +3,7 @@ import { parseXLSX } from '../src/modules/importer/excelParser.js';
 import { extractTransactionsFromPdfText } from '../src/modules/importer/pdfParser.js';
 import { autoDetectMapping, mapRowsToTransactions } from '../src/modules/importer/mapper.js';
 import { parseBankText } from '../src/modules/capture/textParser.js';
+import { findCrossSourceDuplicate } from '../src/modules/capture/autoSync.js';
 import { computeImportHash } from '../src/core/ledger.js';
 import { applyRules } from '../src/modules/rules/engine.js';
 
@@ -343,5 +344,39 @@ export async function runTests(t) {
     a.equal(r4.amount, 2500000);
     a.equal(r4.kind, 'income');
     a.equal(r4.paymentMethod, 'transfer');
+  });
+
+  await t.test('parseBankText Google Wallet + findCrossSourceDuplicate (±1 day same amount)', (a) => {
+    const accounts = [
+      { id: 'deb_scotia', name: 'Redcompra Scotiabank', type: 'debit_card', last4: '6350' },
+      { id: 'cc_cenco', name: 'Cencosud', type: 'credit_card', last4: '9988' },
+    ];
+
+    const gw1 = parseBankText('SANTA ISABEL - $14.000 · Visa •••• 6350', {
+      accounts,
+      sourceApp: 'Google Wallet',
+      defaultDate: '2026-12-19',
+    });
+    a.equal(gw1.amount, 1400000);
+    a.equal(gw1.paymentMethod, 'debit_card');
+    a.equal(gw1.accountId, 'deb_scotia');
+    a.ok(/santa isabel/i.test(gw1.merchant), `expected SANTA ISABEL, got ${gw1.merchant}`);
+
+    const gw2 = parseBankText('Google Wallet - Pagaste $4.500 en Starbucks', {
+      accounts,
+      sourceApp: 'Wallet',
+      defaultDate: '2026-12-19',
+    });
+    a.equal(gw2.amount, 450000);
+    a.equal(gw2.paymentMethod, 'debit_card');
+    a.ok(/starbucks/i.test(gw2.merchant), `expected Starbucks, got ${gw2.merchant}`);
+
+    const existing = [
+      { id: 'tx_1', kind: 'expense', amount: 1400000, date: '2026-12-18' },
+      { id: 'tx_2', kind: 'expense', amount: 899000, date: '2026-12-19' },
+    ];
+    a.equal(findCrossSourceDuplicate({ kind: 'expense', amount: 1400000, date: '2026-12-19' }, existing)?.id, 'tx_1');
+    a.equal(findCrossSourceDuplicate({ kind: 'expense', amount: 1400000, date: '2026-12-16' }, existing), null);
+    a.equal(findCrossSourceDuplicate({ kind: 'income', amount: 1400000, date: '2026-12-19' }, existing), null);
   });
 }

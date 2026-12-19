@@ -6,6 +6,7 @@
 
 import { parseBankText } from './textParser.js';
 import { applyRules } from '../rules/engine.js';
+import { syncBridgeNow } from './autoSync.js';
 
 const STATUS_BADGE = {
   pending: { label: 'Pendiente', cls: 'badge-warning' },
@@ -361,6 +362,10 @@ export default {
                   <input class="input" id="bridge-token" type="password" value="${esc(bridge.token || '')}" placeholder="Tu clave secreta" />
                 </div>
               </div>
+              <label class="row" style="gap:8px; align-items:center; font-size:0.86rem; cursor:pointer;">
+                <input id="bridge-auto-approve" type="checkbox" ${bridge.autoApprove !== false ? 'checked' : ''} />
+                <span><strong>Anotar gastos automáticamente al sincronizar</strong> (evita duplicados entre Google Wallet, banco y Gmail)</span>
+              </label>
               <div class="space-between" style="flex-wrap:wrap;">
                 <span class="muted text-xs">${bridge.lastSyncAt ? `Última sincronización: ${esc(new Date(bridge.lastSyncAt).toLocaleString('es-AR'))}` : 'Todavía no se sincronizó.'}</span>
                 <div class="row-wrap">
@@ -564,72 +569,35 @@ export default {
 
       // Bridge connect & sync
       const syncBridge = async (url, token) => {
-        if (!url || !token) {
-          ctx.modal.showToast('Configurá la URL y el token secreto primero.', 'warning');
-          return;
+        const autoApproveEl = container.querySelector('#bridge-auto-approve');
+        if (autoApproveEl) {
+          await ctx.db.setSetting('bridge', {
+            ...bridge,
+            url,
+            token,
+            autoApprove: autoApproveEl.checked,
+          });
         }
-        try {
-          const sep = url.includes('?') ? '&' : '?';
-          const res = await fetch(`${url}${sep}action=inbox&token=${encodeURIComponent(token)}`);
-          if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          const data = await res.json();
-          const remoteItems = Array.isArray(data?.items) ? data.items : [];
-
-          if (remoteItems.length === 0) {
-            await ctx.db.setSetting('bridge', { url, token, lastSyncAt: new Date().toISOString() });
-            ctx.modal.showToast('No hay capturas nuevas para sincronizar.', 'info');
-            draw();
-            return;
-          }
-
-          const existingIds = new Set(captureInbox.map((i) => i.id));
-          const toInsert = [];
-          const syncedIds = [];
-
-          for (const ri of remoteItems) {
-            const id = String(ri.id || ctx.db.uid('cap'));
-            syncedIds.push(id);
-            if (existingIds.has(id)) continue;
-            const parsed = parseBankText(ri.rawText || ri.text || '', {
-              accounts,
-              defaultDate: ri.receivedAt ? String(ri.receivedAt).slice(0, 10) : ctx.format.todayISO(),
-            });
-            toInsert.push({
-              id,
-              rawText: String(ri.rawText || ri.text || ''),
-              source: ri.source === 'email' ? 'email' : 'android',
-              sourceApp: ri.sourceApp || '',
-              receivedAt: ri.receivedAt || new Date().toISOString(),
-              status: 'pending',
-              parsed,
-            });
-          }
-
-          if (toInsert.length > 0) {
-            await ctx.db.putMany('captureInbox', toInsert);
-          }
-
-          // Marcar como sincronizadas en Google Sheets
-          await fetch(url, {
-            method: 'POST',
-            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-            body: JSON.stringify({ action: 'mark_synced', token, ids: syncedIds }),
-          }).catch(() => {});
-
-          await ctx.db.setSetting('bridge', { url, token, lastSyncAt: new Date().toISOString() });
-          ctx.eventBus.emit('capture:synced', { count: toInsert.length });
-          ctx.eventBus.emit('data:changed', { store: 'captureInbox' });
-          ctx.modal.showToast(`Se sincronizaron ${toInsert.length} captura(s) nueva(s).`, 'success');
-          draw();
-        } catch (err) {
-          ctx.modal.showToast(`Error al sincronizar: ${err.message}`, 'error', 4500);
-        }
+        await syncBridgeNow(ctx, { silent: false, urlOverride: url, tokenOverride: token });
+        draw();
       };
+
+      container.querySelector('#bridge-auto-approve')?.addEventListener('change', async (e) => {
+        await ctx.db.setSetting('bridge', {
+          ...bridge,
+          autoApprove: e.target.checked,
+        });
+        ctx.modal.showToast(
+          e.target.checked ? 'Auto-anotado activado' : 'Modo revisión manual activado',
+          'info'
+        );
+      });
 
       container.querySelector('#btn-save-bridge')?.addEventListener('click', async () => {
         const url = container.querySelector('#bridge-url').value.trim();
         const token = container.querySelector('#bridge-token').value.trim();
-        await ctx.db.setSetting('bridge', { url, token, lastSyncAt: bridge.lastSyncAt || null });
+        const autoApprove = container.querySelector('#bridge-auto-approve')?.checked !== false;
+        await ctx.db.setSetting('bridge', { url, token, autoApprove, lastSyncAt: bridge.lastSyncAt || null });
         ctx.eventBus.emit('settings:changed', { key: 'bridge' });
         ctx.modal.showToast('Conexión guardada', 'success');
         draw();

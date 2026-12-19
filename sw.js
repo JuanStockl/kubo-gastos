@@ -1,5 +1,5 @@
 /* Kubo Service Worker — Offline-first app shell cache */
-const CACHE_NAME = 'kubo-shell-v2';
+const CACHE_NAME = 'kubo-shell-v3';
 
 const APP_SHELL_ASSETS = [
   './',
@@ -24,7 +24,8 @@ const APP_SHELL_ASSETS = [
   './src/ui/components.js',
   './src/ui/shell.js',
   './src/modules/debts/liberation.js',
-  './src/modules/debts/index.js'
+  './src/modules/debts/index.js',
+  './src/modules/capture/autoSync.js'
 ];
 
 self.addEventListener('install', (event) => {

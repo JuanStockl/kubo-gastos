@@ -4,12 +4,15 @@
  */
 
 const BANK_KEYWORDS = [
-  'mercado pago', 'mercadopago', 'galicia', 'santander', 'bbva', 'brubank',
+  'mercado pago', 'mercadopago', 'google wallet', 'google pay', 'gpay',
+  'billetera de google', 'redcompra', 'scotiabank', 'cencosud', 'falabella',
+  'bancoestado', 'banco estado', 'bci', 'banco de chile', 'tenpo', 'mach',
+  'sbpay', 'paywash', 'galicia', 'santander', 'bbva', 'brubank',
   'uala', 'ualá', 'naranja x', 'naranjax', 'macro', 'icbc', 'modo',
   'personal pay', 'lemon', 'belo', 'banco nacion', 'banco nación', 'bna',
   'provincia', 'supervielle', 'hsbc', 'patagonia', 'hipotecario', 'ciudad',
   'comafi', 'bind', 'rebanking', 'prex', 'astropay', 'bancolombia', 'nu',
-  'nubank', 'inter', 'itau', 'itaú', 'scotiabank', 'citibank', 'chase',
+  'nubank', 'inter', 'itau', 'itaú', 'citibank', 'chase',
 ];
 
 const MONTHS_ES_EN = {
@@ -212,7 +215,7 @@ function classifyPayment(text) {
   }
 
   // Tarjeta de débito (antes que crédito porque "tarjeta" es genérico)
-  if (/debito|debit|visa\s+debito|mastercard\s+debito|maestro/.test(n)) {
+  if (/debito|debit|redcompra|visa\s+debito|mastercard\s+debito|maestro/.test(n)) {
     return { paymentMethod: 'debit_card', kind: 'expense', detectedMethod: true };
   }
 
@@ -259,14 +262,16 @@ function cleanMerchant(raw) {
  */
 function extractMerchant(text) {
   const patterns = [
+    // Google Wallet: "SANTA ISABEL - $14.000 · Visa •••• 6350" o "LIDER - CLP 12.500"
+    /^(?:(?:google\s+(?:wallet|pay)|billetera\s+de\s+google|wallet)\s*[-·:|—]\s*)?([A-ZÁÉÍÓÚÑa-záéíóúñ0-9&.'\/ ]{2,45}?)\s*[-·—:]\s*(?:US\$|USD|EUR|ARS|MXN|CLP|COP|UYU|PEN|€|\$)\s*\d/i,
     // "Compra aprobada ... en COMERCIO por $..." o "... en COMERCIO con tarjeta"
-    /\b(?:compra|consumo|pagaste|gasto|purchase|charged|paid|spent)\b[^.!?\n]{0,45}?\b(?:en|at|to)\s+([A-ZÁÉÍÓÚÑa-záéíóúñ0-9&.*'\/\- ]{2,50}?)(?=\s+(?:por|con|el|en\s+\d+\s+cuotas?|for|on|using|with|\$|ARS|USD|EUR|\*{2,})|[.,;\n]|$)/i,
+    /\b(?:compra|consumo|pagaste|listo|gasto|purchase|charged|paid|spent)\b[^.!?\n]{0,45}?\b(?:en|at|to)\s+([A-ZÁÉÍÓÚÑa-záéíóúñ0-9&.*'\/\- ]{2,50}?)(?=\s+(?:por|con|el|en\s+\d+\s+cuotas?|for|on|using|with|·|\$|ARS|USD|CLP|EUR|\*{2,}|•{2,})|[.,;\n·]|$)/i,
     // "Transferencia enviada a JUAN PEREZ por $..." / "Transferiste a ..."
-    /\b(?:transferiste|enviaste|transferencia\s+enviada|sent)\b[^.!?\n]{0,25}?\b(?:a|to)\s+([A-ZÁÉÍÓÚÑa-záéíóúñ0-9&.'\- ]{2,50}?)(?=\s+(?:por|con|el|desde|for|on|\$|ARS|USD|EUR)|[.,;\n]|$)/i,
+    /\b(?:transferiste|enviaste|transferencia\s+enviada|sent)\b[^.!?\n]{0,25}?\b(?:a|to)\s+([A-ZÁÉÍÓÚÑa-záéíóúñ0-9&.'\- ]{2,50}?)(?=\s+(?:por|con|el|desde|for|on|\$|ARS|USD|CLP|EUR)|[.,;\n·]|$)/i,
     // "Transferencia recibida de MARIA GOMEZ por $..." / "Te transfirieron de ..."
-    /\b(?:transferencia\s+recibida|recibiste|te\s+transfirieron|received)\b[^.!?\n]{0,30}?\b(?:de|from)\s+([A-ZÁÉÍÓÚÑa-záéíóúñ0-9&.'\- ]{2,50}?)(?=\s+(?:por|con|el|en|for|on|\$|ARS|USD|EUR)|[.,;\n]|$)/i,
+    /\b(?:transferencia\s+recibida|recibiste|te\s+transfirieron|received)\b[^.!?\n]{0,30}?\b(?:de|from)\s+([A-ZÁÉÍÓÚÑa-záéíóúñ0-9&.'\- ]{2,50}?)(?=\s+(?:por|con|el|en|for|on|\$|ARS|USD|CLP|EUR)|[.,;\n·]|$)/i,
     // Patrón genérico "en <comercio>"
-    /\b(?:en|at)\s+([A-ZÁÉÍÓÚÑ][A-ZÁÉÍÓÚÑa-záéíóúñ0-9&.*'\/\- ]{2,45}?)(?=\s+(?:por|con|el|for|on|with|\$|ARS|USD|EUR|\d+\s+cuotas?)|[.,;\n]|$)/i,
+    /\b(?:en|at)\s+([A-ZÁÉÍÓÚÑ][A-ZÁÉÍÓÚÑa-záéíóúñ0-9&.*'\/\- ]{2,45}?)(?=\s+(?:por|con|el|for|on|with|·|\$|ARS|USD|CLP|EUR|\d+\s+cuotas?)|[.,;\n·]|$)/i,
     // "Comercio: XYZ"
     /\b(?:comercio|merchant|destinatario|beneficiario)\s*[:\-]\s*([^\n.,;]{2,50})/i,
   ];
@@ -350,7 +355,7 @@ function matchAccount(accounts, rawText, last4, paymentMethod) {
  * @param {{ accounts?: Array<object>, defaultDate?: string }} [options]
  * @returns {{ amount: number|null, merchant: string, date: string, paymentMethod: string, kind: string, last4: string|null, installmentTotal: number|null, accountId: string|null, confidence: number, rawText: string }}
  */
-export function parseBankText(rawText, { accounts = [], defaultDate } = {}) {
+export function parseBankText(rawText, { accounts = [], defaultDate, sourceApp = '' } = {}) {
   const text = String(rawText ?? '').trim();
   const baseDate = defaultDate || todayFallback();
 
@@ -373,9 +378,25 @@ export function parseBankText(rawText, { accounts = [], defaultDate } = {}) {
   const last4 = extractLast4(text);
   const installmentTotal = extractInstallments(text);
   const { date, found: dateFound } = extractDate(text, baseDate);
-  const { paymentMethod, kind, detectedMethod } = classifyPayment(text);
+  let { paymentMethod, kind, detectedMethod } = classifyPayment(text);
   const merchant = extractMerchant(text);
-  const { accountId, matchedBy } = matchAccount(accounts, text, last4, paymentMethod);
+  const { accountId, matchedBy } = matchAccount(accounts, `${sourceApp} ${text}`, last4, paymentMethod);
+
+  // Inferencia inteligente para notificaciones de Google Wallet / Google Pay
+  const isGoogleWallet = /(google\s*(wallet|pay)|billetera\s+de\s+google|\bgpay\b|\bwallet\b)/i.test(`${sourceApp} ${text}`);
+  if (isGoogleWallet && kind === 'expense') {
+    const matchedAcc = accounts.find((a) => a.id === accountId);
+    if (matchedAcc?.type === 'credit_card') {
+      paymentMethod = 'credit_card';
+      detectedMethod = true;
+    } else if (matchedAcc?.type === 'debit_card') {
+      paymentMethod = 'debit_card';
+      detectedMethod = true;
+    } else if (!detectedMethod || paymentMethod === 'other') {
+      paymentMethod = 'debit_card';
+      detectedMethod = true;
+    }
+  }
 
   // Cálculo de confianza entre 0 y 1
   let score = 0;

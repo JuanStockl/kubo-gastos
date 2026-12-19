@@ -23,6 +23,7 @@ import debtsModule from './modules/debts/index.js';
 import rulesModule from './modules/rules/index.js';
 import importerModule from './modules/importer/index.js';
 import captureModule from './modules/capture/index.js';
+import { syncBridgeNow } from './modules/capture/autoSync.js';
 import settingsModule from './modules/settings/index.js';
 
 const ALL_MODULES = [
@@ -306,6 +307,29 @@ async function boot() {
   }
 
   registerServiceWorker();
+
+  // Background auto-sync on boot & when app returns to foreground (throttled >= 60s)
+  let lastAutoSyncMs = 0;
+  const runBackgroundSync = async () => {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+    if (Date.now() - lastAutoSyncMs < 60000) return;
+    lastAutoSyncMs = Date.now();
+    try {
+      const res = await syncBridgeNow(ctx, { silent: true });
+      if (res?.ok && (res.autoApproved > 0 || res.pending > 0)) {
+        await ctx.refresh();
+      }
+    } catch {
+      // Silent background sync fallback
+    }
+  };
+
+  setTimeout(runBackgroundSync, 800);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      runBackgroundSync();
+    }
+  });
 }
 
 boot().catch((err) => {
