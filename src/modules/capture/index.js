@@ -6,7 +6,7 @@
 
 import { parseBankText } from './textParser.js';
 import { applyRules } from '../rules/engine.js';
-import { syncBridgeNow } from './autoSync.js';
+import { syncBridgeNow, pickDefaultAccount } from './autoSync.js';
 
 const STATUS_BADGE = {
   pending: { label: 'Pendiente', cls: 'badge-warning' },
@@ -55,6 +55,7 @@ function openEditCaptureSheet(item, snapshot, ctx, onApproved) {
   const esc = ctx.format.escapeHtml;
   const parsed = item.parsed || {};
   const accounts = snapshot.accounts.filter((a) => !a.archived);
+  const defaultAccountId = pickDefaultAccount(parsed, snapshot.accounts);
   const categories = snapshot.categories;
 
   const body = document.createElement('div');
@@ -83,7 +84,7 @@ function openEditCaptureSheet(item, snapshot, ctx, onApproved) {
       <div class="field">
         <label class="label" for="cap-account">Cuenta</label>
         <select class="select" id="cap-account">
-          ${accounts.map((a) => `<option value="${esc(a.id)}" ${parsed.accountId === a.id ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}
+          ${accounts.map((a) => `<option value="${esc(a.id)}" ${defaultAccountId === a.id ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}
         </select>
       </div>
       <div class="field">
@@ -154,7 +155,7 @@ function openEditCaptureSheet(item, snapshot, ctx, onApproved) {
 export default {
   id: 'capture',
   name: 'Captura Automática',
-  description: 'Recibí y aprobá notificaciones de bancos/billeteras desde Android, Gmail o compartir.',
+  description: 'Recibí y aprobá compras de Google Wallet y correos de transferencia bancaria.',
   icon: 'inbox',
   core: false,
   enabledByDefault: true,
@@ -165,12 +166,11 @@ export default {
     const esc = ctx.format.escapeHtml;
     let activeTab = 'inbox'; // 'inbox' | 'sandbox' | 'connect'
     let statusFilter = 'pending'; // 'pending' | 'approved' | 'dismissed' | 'all'
-    let sandboxText = 'Compra aprobada por $ 18.450,00 en FARMACITY con tu Visa terminada en 4512 en 3 cuotas sin interés';
+    let sandboxText = 'Amasandería Tía Tita - CLP 1,880';
 
     async function approveItem(item, snapshot) {
       const p = item.parsed || {};
-      const accounts = snapshot.accounts.filter((a) => !a.archived);
-      const accountId = p.accountId || accounts[0]?.id;
+      const accountId = pickDefaultAccount(p, snapshot.accounts);
       if (!p.amount || p.amount <= 0 || !accountId) {
         openEditCaptureSheet(item, snapshot, ctx, draw);
         return false;
@@ -236,7 +236,7 @@ export default {
           <div class="page-header">
             <div>
               <h1>Captura automática</h1>
-              <p class="muted text-sm">${pendingItems.length} pendiente(s) de revisión desde Android, Gmail o compartir.</p>
+              <p class="muted text-sm">${pendingItems.length} pendiente(s) de revisión desde Google Wallet y correos de transferencia.</p>
             </div>
             ${bridge.url ? `
               <button type="button" class="btn btn-primary btn-sm" id="btn-sync-bridge-top">
@@ -284,6 +284,7 @@ export default {
                           <div class="row-wrap" style="gap:6px;">
                             <span class="badge ${st.cls}">${esc(st.label)}</span>
                             <span class="badge">${esc(item.sourceApp || item.source || 'android')}</span>
+                            ${item.dismissReason ? `<span class="badge">${esc(item.dismissReason)}</span>` : ''}
                             ${p.installmentTotal ? `<span class="badge badge-credit">${p.installmentTotal} cuotas</span>` : ''}
                           </div>
                           <strong class="truncate">${esc(p.merchant || 'Sin comercio')}</strong>
@@ -314,14 +315,14 @@ export default {
           ${activeTab === 'sandbox' ? `
             <div class="card stack">
               <div class="field">
-                <label class="label" for="sandbox-raw-text">Pegá una notificación bancaria o email de compra</label>
+                <label class="label" for="sandbox-raw-text">Pegá una notificación de Google Wallet o un correo de transferencia</label>
                 <textarea class="textarea" id="sandbox-raw-text" rows="4">${esc(sandboxText)}</textarea>
               </div>
               <div class="row-wrap">
-                <button type="button" class="btn btn-sm" data-sample="credit">Ej: Crédito cuotas</button>
-                <button type="button" class="btn btn-sm" data-sample="debit">Ej: Débito</button>
-                <button type="button" class="btn btn-sm" data-sample="mp-in">Ej: Transfer. recibida</button>
-                <button type="button" class="btn btn-sm" data-sample="mp-out">Ej: Transfer. enviada</button>
+                <button type="button" class="btn btn-sm" data-sample="wallet-cl">Ej: Google Wallet CLP</button>
+                <button type="button" class="btn btn-sm" data-sample="wallet-pos">Ej: Wallet MERPAGO*</button>
+                <button type="button" class="btn btn-sm" data-sample="tr-in">Ej: Transfer. recibida</button>
+                <button type="button" class="btn btn-sm" data-sample="tr-out">Ej: Transfer. enviada</button>
               </div>
               <div class="card-subtle stack-sm" id="sandbox-preview">
                 <div class="space-between">
@@ -350,7 +351,7 @@ export default {
             <div class="card stack">
               <div>
                 <h2>Puente Google Apps Script ($0)</h2>
-                <p class="muted text-sm">Conectá tu Web App personal de Google Apps Script para sincronizar alertas de Gmail y notificaciones Android (MacroDroid/Tasker) sin servidores ni costos.</p>
+                <p class="muted text-sm">Conectá tu Web App personal de Google Apps Script para sincronizar exclusivamente gastos de Google Wallet (MacroDroid) y correos de aviso de transferencia bancaria (Gmail) sin servidores ni costos.</p>
               </div>
               <div class="grid-2">
                 <div class="field">
@@ -364,7 +365,7 @@ export default {
               </div>
               <label class="row" style="gap:8px; align-items:center; font-size:0.86rem; cursor:pointer;">
                 <input id="bridge-auto-approve" type="checkbox" ${bridge.autoApprove !== false ? 'checked' : ''} />
-                <span><strong>Anotar gastos automáticamente al sincronizar</strong> (evita duplicados entre Google Wallet, banco y Gmail)</span>
+                <span><strong>Anotar movimientos automáticamente al sincronizar</strong> (solo Google Wallet y transferencias bancarias; descarta promos y otras apps)</span>
               </label>
               <div class="space-between" style="flex-wrap:wrap;">
                 <span class="muted text-xs">${bridge.lastSyncAt ? `Última sincronización: ${esc(new Date(bridge.lastSyncAt).toLocaleString('es-AR'))}` : 'Todavía no se sincronizó.'}</span>
@@ -449,7 +450,7 @@ export default {
         let skipped = 0;
         for (const item of pendingItems) {
           const p = item.parsed || {};
-          const accId = p.accountId || accounts[0]?.id;
+          const accId = pickDefaultAccount(p, snapshot.accounts);
           if (!p.amount || !accId) {
             skipped++;
             continue;
@@ -483,10 +484,10 @@ export default {
 
       // Sandbox
       const SAMPLES = {
-        credit: 'Compra aprobada por $ 18.450,00 en FARMACITY con tu Visa terminada en 4512 en 3 cuotas sin interés',
-        debit: 'Compra con débito por $ 9.200,50 en YPF ESTACION con tarjeta Galicia ****1122',
-        'mp-in': 'Mercado Pago: ¡Recibiste una transferencia de Juan Pérez por $ 25.000!',
-        'mp-out': 'Transferiste $ 12.500,00 a Panadería Don José desde tu cuenta Mercado Pago',
+        'wallet-cl': 'Amasandería Tía Tita - CLP 1,880',
+        'wallet-pos': 'MERPAGO*CRISERL TDA - CLP 5,720 · Visa •••• 6350',
+        'tr-in': 'Aviso de Transferencia — María López te ha transferido $ 25.000 a tu cuenta',
+        'tr-out': 'Comprobante de transferencia realizada — Destinatario: Panadería La Esquina · Monto: $ 12.500',
       };
       container.querySelectorAll('[data-sample]').forEach((btn) => {
         btn.addEventListener('click', () => {
@@ -544,7 +545,7 @@ export default {
 
       container.querySelector('#btn-save-sandbox')?.addEventListener('click', async () => {
         const parsed = parseBankText(sandboxText, { accounts, defaultDate: ctx.format.todayISO() });
-        const accountId = parsed.accountId || accounts[0]?.id;
+        const accountId = pickDefaultAccount(parsed, snapshot.accounts);
         if (!parsed.amount || !accountId) {
           ctx.modal.showToast('No se detectó monto o no hay cuentas activas.', 'warning');
           return;

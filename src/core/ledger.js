@@ -279,6 +279,53 @@ export function computeSafeToSpend({
 }
 
 /**
+ * Compute real live bank balance from active bank accounts (with fallback if none exist).
+ * Primary: all active accounts with type === 'bank'.
+ * Fallback ONLY if zero active bank accounts exist:
+ * active 'wallet' -> active unlinked 'debit_card' -> active 'cash' -> empty.
+ */
+export function computeBankBalance(accounts = [], transactions = []) {
+  const allAccounts = Array.isArray(accounts) ? accounts : [];
+  const txs = Array.isArray(transactions) ? transactions : [];
+  const activeAccounts = allAccounts.filter((a) => a && !a.archived);
+
+  let selected = activeAccounts.filter((a) => a.type === 'bank');
+  let sourceType = 'bank';
+
+  if (selected.length === 0) {
+    selected = activeAccounts.filter((a) => a.type === 'wallet');
+    sourceType = 'wallet';
+  }
+  if (selected.length === 0) {
+    selected = activeAccounts.filter((a) => a.type === 'debit_card' && !a.linkedAccountId);
+    sourceType = 'debit_card';
+  }
+  if (selected.length === 0) {
+    selected = activeAccounts.filter((a) => a.type === 'cash');
+    sourceType = 'cash';
+  }
+  if (selected.length === 0) {
+    sourceType = 'none';
+  }
+
+  const bankAccounts = selected.map((acc) => ({
+    id: acc.id,
+    name: acc.name || '',
+    balance: computeAccountBalance(acc, txs, allAccounts),
+    last4: acc.last4 || '',
+  }));
+
+  const total = bankAccounts.reduce((sum, item) => sum + item.balance, 0);
+
+  return {
+    total,
+    bankAccounts,
+    primaryAccount: bankAccounts[0] || null,
+    sourceType,
+  };
+}
+
+/**
  * Create a transaction (or split across installments if installmentTotal > 1).
  * Applies rules engine if provided and not skipped.
  */

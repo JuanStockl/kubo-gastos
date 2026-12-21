@@ -1,6 +1,8 @@
 import * as db from '../src/core/db.js';
 import * as ledger from '../src/core/ledger.js';
+import * as format from '../src/core/format.js';
 import { encryptBackup, decryptBackup } from '../src/modules/settings/cryptoBackup.js';
+import { syncBridgeNow, pickDefaultAccount } from '../src/modules/capture/autoSync.js';
 
 export async function runTests(t) {
   await t.test('getStatementPeriod: before, on, after closing & Dec->Jan rollover', (a) => {
@@ -204,5 +206,245 @@ export async function runTests(t) {
 
     await a.rejects(() => decryptBackup(envelopeStr, 'clave-incorrecta'), 'wrong password must reject');
     await a.rejects(() => decryptBackup('{"format":"other"}', 'MiClaveSegura#2025'), 'invalid envelope must reject');
+  });
+
+  await t.test('computeBankBalance: single bank + linked debit ($6.992), multiple banks, archived ignored, fallback chain', (a) => {
+    // 1. Single bank + linked debit card totaling $6.992 (699200 cents)
+    const singleAccounts = [
+      { id: 'acc_bank_1', name: 'Cuenta Corriente Demo', type: 'bank', initialBalance: 1000000, last4: '1111' },
+      { id: 'acc_deb_1', name: 'Débito Demo', type: 'debit_card', initialBalance: 0, linkedAccountId: 'acc_bank_1', last4: '6350' },
+      { id: 'acc_cc_1', name: 'Visa Crédito', type: 'credit_card', initialBalance: 500000 },
+      { id: 'acc_cash_1', name: 'Efectivo', type: 'cash', initialBalance: 250000 },
+    ];
+    const singleTxs = [
+      { id: 't1', kind: 'expense', paymentMethod: 'debit_card', accountId: 'acc_deb_1', amount: 300800, date: '2026-12-19' },
+    ];
+    const singleRes = ledger.computeBankBalance(singleAccounts, singleTxs);
+    a.equal(singleRes.total, 699200, 'single bank + linked debit should equal $6.992 (699200 cents)');
+    a.equal(singleRes.sourceType, 'bank');
+    a.equal(singleRes.bankAccounts.length, 1);
+    a.equal(singleRes.primaryAccount.id, 'acc_bank_1');
+
+    // 2. Multiple active banks + archived bank ignored + non-bank accounts ignored
+    const multiAccounts = [
+      { id: 'b1', name: 'Banco Uno', type: 'bank', initialBalance: 400000 },
+      { id: 'b2', name: 'Banco Dos', type: 'bank', initialBalance: 250000 },
+      { id: 'b_arch', name: 'Banco Archivado', type: 'bank', initialBalance: 999900, archived: true },
+      { id: 'w1', name: 'Billetera', type: 'wallet', initialBalance: 150000 },
+      { id: 'cc1', name: 'TC', type: 'credit_card', initialBalance: 300000 },
+    ];
+    const multiRes = ledger.computeBankBalance(multiAccounts, []);
+    a.equal(multiRes.total, 650000, 'must sum active bank accounts only');
+    a.equal(multiRes.sourceType, 'bank');
+    a.equal(multiRes.bankAccounts.length, 2);
+
+    // 3. Fallback chain when no active bank exists: wallet -> unlinked debit_card -> cash -> none
+    const walletRes = ledger.computeBankBalance([
+      { id: 'b_arch', name: 'Archivado', type: 'bank', initialBalance: 500000, archived: true },
+      { id: 'w1', name: 'Billetera', type: 'wallet', initialBalance: 120000 },
+      { id: 'c1', name: 'Efectivo', type: 'cash', initialBalance: 50000 },
+    ], []);
+    a.equal(walletRes.sourceType, 'wallet');
+    a.equal(walletRes.total, 120000);
+
+    const debitRes = ledger.computeBankBalance([
+      { id: 'd_unlinked', name: 'Débito Suelta', type: 'debit_card', initialBalance: 0 },
+      { id: 'c1', name: 'Efectivo', type: 'cash', initialBalance: 50000 },
+    ], [{ id: 'td1', kind: 'expense', paymentMethod: 'debit_card', accountId: 'd_unlinked', amount: 18000, date: '2026-12-20' }]);
+    a.equal(debitRes.sourceType, 'debit_card');
+    a.equal(debitRes.total, -18000);
+
+    const cashRes = ledger.computeBankBalance([
+      { id: 'c1', name: 'Efectivo', type: 'cash', initialBalance: 75000 },
+      { id: 'cc1', name: 'TC', type: 'credit_card', initialBalance: 100000 },
+    ], []);
+    a.equal(cashRes.sourceType, 'cash');
+    a.equal(cashRes.total, 75000);
+
+    const noneRes = ledger.computeBankBalance([
+      { id: 'cc1', name: 'TC', type: 'credit_card', initialBalance: 100000 },
+    ], []);
+    a.equal(noneRes.sourceType, 'none');
+    a.equal(noneRes.total, 0);
+    a.equal(noneRes.primaryAccount, null);
+  });
+
+  await t.test('pickDefaultAccount: bank-linked debit_card -> active bank -> unlinked debit_card & transfer bank priority', (a) => {
+    const fullAccounts = [
+      { id: 'deb_unlinked', name: 'Débito Sin Banco', type: 'debit_card' },
+      { id: 'wallet_1', name: 'Wallet', type: 'wallet' },
+      { id: 'bank_1', name: 'Banco Principal', type: 'bank' },
+      { id: 'deb_linked', name: 'Débito Banco', type: 'debit_card', linkedAccountId: 'bank_1' },
+      { id: 'cc_1', name: 'Visa Crédito', type: 'credit_card' },
+      { id: 'bank_arch', name: 'Banco Viejo', type: 'bank', archived: true },
+    ];
+
+    a.equal(pickDefaultAccount({ paymentMethod: 'debit_card' }, fullAccounts), 'deb_linked', 'must prefer bank-linked debit_card');
+    a.equal(pickDefaultAccount({ paymentMethod: 'transfer' }, fullAccounts), 'bank_1', 'transfer must prefer active bank over wallet');
+    a.equal(pickDefaultAccount({ paymentMethod: 'credit_card' }, fullAccounts), 'cc_1');
+    a.equal(pickDefaultAccount({ paymentMethod: 'debit_card', accountId: 'bank_arch' }, fullAccounts), 'deb_linked', 'must ignore archived parsed.accountId');
+
+    // Without bank-linked debit_card, debit_card should prefer active bank over unlinked debit_card
+    const noLinkedDebit = fullAccounts.filter((acc) => acc.id !== 'deb_linked');
+    a.equal(pickDefaultAccount({ paymentMethod: 'debit_card' }, noLinkedDebit), 'bank_1', 'must fall back to active bank before unlinked debit_card');
+
+    // Without any active bank, debit_card falls back to unlinked debit_card
+    const noBank = noLinkedDebit.filter((acc) => acc.id !== 'bank_1');
+    a.equal(pickDefaultAccount({ paymentMethod: 'debit_card' }, noBank), 'deb_unlinked');
+  });
+
+  await t.test('Live bank balance end-to-end via syncBridgeNow ($6.992 -> Wallet, sent/received transfers, rejections & malformed dates)', async (a) => {
+    await Promise.all([
+      db.clearStore('accounts'),
+      db.clearStore('transactions'),
+      db.clearStore('captureInbox'),
+      db.clearStore('rules'),
+    ]);
+
+    const accounts = [
+      { id: 'acc_bank_live', name: 'Banco Test', type: 'bank', initialBalance: 699200 },
+      { id: 'acc_deb_live', name: 'Débito Test', type: 'debit_card', initialBalance: 0, linkedAccountId: 'acc_bank_live', last4: '6350' },
+      { id: 'acc_wallet_other', name: 'Wallet', type: 'wallet', initialBalance: 0 },
+    ];
+    await db.putMany('accounts', accounts);
+    await db.setSetting('bridge', {
+      url: 'https://bridge.example.test/exec',
+      token: 'test-token',
+      autoApprove: true,
+    });
+
+    const ctx = {
+      db,
+      ledger,
+      format,
+      eventBus: { emit: () => {} },
+      modal: { showToast: () => {} },
+    };
+
+    const origFetch = globalThis.fetch;
+    const syncItems = async (items) => {
+      globalThis.fetch = async (_url, init) => {
+        if (init && init.method === 'POST') {
+          return { ok: true, status: 200, json: async () => ({ ok: true }) };
+        }
+        return { ok: true, status: 200, json: async () => ({ ok: true, items }) };
+      };
+      return syncBridgeNow(ctx, { silent: true });
+    };
+
+    try {
+      const currentBankTotal = async () => {
+        const [accs, txs] = await Promise.all([db.getAll('accounts'), db.getAll('transactions')]);
+        return ledger.computeBankBalance(accs, txs).total;
+      };
+
+      // Initial balance: $6.992 (699200 cents)
+      a.equal(await currentBankTotal(), 699200, 'initial bank balance should be $6.992');
+
+      // 1. Google Wallet expense CLP 1,880 -> $5.112 (511200)
+      const r1 = await syncItems([
+        {
+          id: 'live_gw_1',
+          source: 'android',
+          sourceApp: 'Google Wallet',
+          rawText: 'Amasandería Tía Tita - CLP 1,880',
+          receivedAt: '2026-12-21T10:15:00Z',
+        },
+      ]);
+      a.equal(r1.autoApproved, 1);
+      a.equal(await currentBankTotal(), 511200, 'after Wallet CLP 1,880 expense -> $5.112');
+
+      // 2. Sent transfer email CLP 2,000 -> $3.112 (311200)
+      const r2 = await syncItems([
+        {
+          id: 'live_tr_out',
+          source: 'email',
+          sourceApp: 'notificaciones@banco.cl',
+          rawText:
+            'Comprobante de transferencia — Has realizado una transferencia por $2.000 a Comercio Demo. ' +
+            'Recibiste este correo porque tienes activas las notificaciones.',
+          receivedAt: '2026-12-21T11:00:00Z',
+        },
+      ]);
+      a.equal(r2.autoApproved, 1);
+      a.equal(await currentBankTotal(), 311200, 'after sent transfer CLP 2,000 -> $3.112');
+
+      // 3. Received transfer email CLP 10,000 -> $13.112 (1311200)
+      const r3 = await syncItems([
+        {
+          id: 'live_tr_in',
+          source: 'email',
+          sourceApp: 'notificaciones@banco.cl',
+          rawText: 'Aviso de Transferencia de Fondos — Ana Test te ha transferido $10.000 a tu cuenta corriente.',
+          receivedAt: '2026-12-21T12:00:00Z',
+        },
+      ]);
+      a.equal(r3.autoApproved, 1);
+      a.equal(await currentBankTotal(), 1311200, 'after received transfer CLP 10,000 -> $13.112');
+
+      // 4. Rejected promo email ($50.000) & rejected Falabella notification ($12.000) -> stays $13.112
+      const r4 = await syncItems([
+        {
+          id: 'live_promo_reject',
+          source: 'email',
+          sourceApp: 'promociones@scotiabank.cl',
+          rawText: 'Promoción exclusiva — Aprovecha $50.000 de descuento con tu tarjeta de crédito.',
+          receivedAt: '2026-12-21T13:00:00Z',
+        },
+        {
+          id: 'live_falabella_reject',
+          source: 'android',
+          sourceApp: 'Falabella',
+          rawText: 'Compra aprobada por $12.000 en Supermercado',
+          receivedAt: '2026-12-21T13:05:00Z',
+        },
+      ]);
+      a.equal(r4.autoApproved, 0);
+      a.equal(r4.dismissed, 2);
+      a.equal(await currentBankTotal(), 1311200, 'rejected items must leave bank balance unchanged at $13.112');
+
+      // 5. Unpadded & malformed receivedAt dates in syncBridgeNow
+      const r5 = await syncItems([
+        {
+          id: 'live_date_noniso',
+          source: 'android',
+          sourceApp: 'Google Wallet',
+          rawText: 'Minimarket Bagner - CLP 1,000',
+          receivedAt: 'Dec 21, 2026 14:30:00 UTC',
+        },
+        {
+          id: 'live_date_unpadded',
+          source: 'android',
+          sourceApp: 'Google Wallet',
+          rawText: 'Panadería La Esquina - CLP 1,100',
+          receivedAt: '2026-9-5T8:5:00',
+        },
+        {
+          id: 'live_date_bad',
+          source: 'android',
+          sourceApp: 'Google Wallet',
+          rawText: 'El Almacén - CLP 1,200',
+          receivedAt: 'not-a-valid-date',
+        },
+      ]);
+      a.equal(r5.autoApproved, 3);
+      const allTxs = await db.getAll('transactions');
+      const nonIsoTx = allTxs.find((tx) => /minimarket bagner/i.test(tx.merchant));
+      const unpaddedTx = allTxs.find((tx) => /la esquina/i.test(tx.merchant));
+      const badDateTx = allTxs.find((tx) => /el almac/i.test(tx.merchant));
+
+      a.equal(nonIsoTx.date, '2026-12-21', 'parseable non-ISO receivedAt should normalize to YYYY-MM-DD');
+      a.match(unpaddedTx.date, /^\d{4}-\d{2}-\d{2}$/, `unpadded receivedAt must produce valid ISO date, got "${unpaddedTx.date}"`);
+      a.equal(badDateTx.date, format.todayISO(), 'malformed receivedAt must fall back to todayISO()');
+      a.equal(await currentBankTotal(), 1311200 - 100000 - 110000 - 120000, 'balance should reflect all 3 additional Wallet expenses');
+    } finally {
+      globalThis.fetch = origFetch;
+      await Promise.all([
+        db.clearStore('accounts'),
+        db.clearStore('transactions'),
+        db.clearStore('captureInbox'),
+        db.clearStore('rules'),
+      ]);
+    }
   });
 }

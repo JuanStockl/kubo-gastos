@@ -148,13 +148,13 @@
 .kpi-trend.up { color: var(--income); }
 .kpi-trend.down { color: var(--expense); }
 
-/* Hero Safe-to-Spend card */
+/* Hero Bank Balance card */
 .hero-card {
   background: linear-gradient(135deg, #0f766e 0%, #0d9488 58%, #14b8a6 100%);
   color: #ffffff;
   border: 0;
   border-radius: var(--radius-xl);
-  padding: var(--space-5);
+  padding: 22px var(--space-5);
   box-shadow: var(--shadow-md);
 }
 
@@ -162,12 +162,114 @@
   color: rgba(255, 255, 255, 0.82);
 }
 
+.hero-card-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.hero-card-label {
+  font-size: 0.84rem;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+  color: rgba(255, 255, 255, 0.9);
+  white-space: nowrap;
+}
+
+.hero-card-account {
+  font-size: 0.78rem;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.8);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  text-align: right;
+}
+
 .hero-value {
-  font-size: clamp(1.75rem, 6vw, 2.5rem);
+  font-size: clamp(2rem, 8vw, 2.75rem);
   font-weight: 850;
   letter-spacing: -0.03em;
-  line-height: 1.1;
+  line-height: 1.08;
   font-variant-numeric: tabular-nums;
+}
+
+/* Month Switcher (used in Flujo del mes header) */
+.month-switcher {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  max-width: 100%;
+  flex-shrink: 0;
+}
+
+.month-switcher-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 1rem;
+  line-height: 1;
+  transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+
+.month-switcher-btn:hover {
+  background: var(--surface);
+  color: var(--text);
+}
+
+.month-switcher-label {
+  font-size: 0.76rem;
+  font-weight: 650;
+  color: var(--text);
+  padding: 0 6px;
+  white-space: nowrap;
+}
+
+/* Monthly Flow 3-up metrics */
+.flow-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+
+.flow-metric {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 10px 6px;
+  text-align: center;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.flow-metric-label {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  font-weight: 550;
+}
+
+.flow-metric-value {
+  font-size: clamp(0.8rem, 3.2vw, 0.96rem);
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Amounts */

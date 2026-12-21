@@ -2,6 +2,5 @@
   "action": "push_notification",
   "token": "TU_SECRET_TOKEN",
   "sourceApp": "{not_app_name}",
-  "rawText": "{not_title} - {not_text}",
-  "receivedAt": "{year}-{month_digit}-{dayofmonth}T{hour}:{minute}:{second}Z"
+  "rawText": "{not_title} - {not_text}"
 }

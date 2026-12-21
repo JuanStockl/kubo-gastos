@@ -97,7 +97,7 @@ const ctx = {
   format,
   eventBus,
   registry,
-  state,
+  state: { ...state, activeMonth: format.currentMonthISO() },
   modal,
   charts,
   ui,
@@ -283,6 +283,22 @@ async function boot() {
       scheduleCloudPush(ctx, 2500);
     }
   });
+
+  let dashboardRefreshTimer = null;
+  const scheduleDashboardRefresh = () => {
+    state.invalidateSnapshot();
+    if (activeRoute !== 'dashboard' || !shellApi) return;
+    if (dashboardRefreshTimer) clearTimeout(dashboardRefreshTimer);
+    dashboardRefreshTimer = setTimeout(() => {
+      dashboardRefreshTimer = null;
+      if (activeRoute === 'dashboard' && shellApi) {
+        renderCurrentRoute();
+      }
+    }, 40);
+  };
+
+  eventBus.on('transaction:saved', scheduleDashboardRefresh);
+  eventBus.on('transaction:deleted', scheduleDashboardRefresh);
 
   const urlIntent = await handleIncomingUrlParams();
   const hashParsed = parseHashRoute();

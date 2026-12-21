@@ -1,10 +1,11 @@
 /**
  * Auto-sincronización y deduplicación multi-fuente para Kubo.
- * Permite que notificaciones de Google Wallet, apps bancarias y correos Gmail
- * se anoten automáticamente en Kubo sin duplicar un mismo gasto.
+ * Permite que notificaciones de Google Wallet y correos de aviso de transferencia bancaria
+ * se anoten automáticamente en Kubo descartando promos y fuentes no permitidas.
  */
 
 import { parseBankText } from './textParser.js';
+import { evaluateCaptureEligibility } from './sourceFilter.js';
 import { applyRules } from '../rules/engine.js';
 
 function dayNumber(isoDate) {
@@ -14,9 +15,43 @@ function dayNumber(isoDate) {
 }
 
 /**
- * Detecta si un movimiento capturado ya existe en otra fuente (ej. Google Wallet + push del banco + Gmail).
+ * Normaliza `receivedAt` a una fecha ISO 'YYYY-MM-DD' segura.
+ * Soporta ISO estándar, fechas sin zero-padding de MacroDroid (ej. `2026-5-7T9:5:3Z`)
+ * y fechas parseables por `new Date()`, con fallback a `fallbackISO`.
+ * @param {string|Date|null|undefined} receivedAt
+ * @param {string} fallbackISO
+ * @returns {string}
+ */
+function normalizeReceivedDate(receivedAt, fallbackISO) {
+  if (!receivedAt) return fallbackISO;
+  if (receivedAt instanceof Date && !Number.isNaN(receivedAt.getTime())) {
+    return receivedAt.toISOString().slice(0, 10);
+  }
+  const s = String(receivedAt).trim();
+  if (/^\d{4}-\d{2}-\d{2}/.test(s)) {
+    return s.slice(0, 10);
+  }
+  const unpadded = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T\s]|$)/);
+  if (unpadded) {
+    const y = Number(unpadded[1]);
+    const mo = Number(unpadded[2]);
+    const d = Number(unpadded[3]);
+    if (mo >= 1 && mo <= 12 && d >= 1 && d <= 31) {
+      return `${String(y).padStart(4, '0')}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    }
+  }
+  const dt = new Date(s);
+  if (!Number.isNaN(dt.getTime())) {
+    return dt.toISOString().slice(0, 10);
+  }
+  return fallbackISO;
+}
+
+/**
+ * Detecta si un movimiento capturado ya existe en otra fuente (ej. Google Wallet + correo).
  * Coincide si tiene el mismo `kind`, el mismo `amount` exacto y fecha dentro de ±1 día.
- * @param {{ amount?: number|null, kind?: string, date?: string }} parsed
+ * No descarta como duplicado dos compras distintas de Android (Google Wallet) del mismo día y monto.
+ * @param {{ amount?: number|null, kind?: string, date?: string, source?: string }} parsed
  * @param {Array<object>} existingTransactions
  * @returns {object|null}
  */
@@ -29,6 +64,7 @@ export function findCrossSourceDuplicate(parsed, existingTransactions = []) {
 
   for (const tx of existingTransactions || []) {
     if (!tx) continue;
+    if (parsed.source === 'android' && tx.source === 'android') continue;
     if ((tx.kind || 'expense') !== pKind) continue;
     if (Number(tx.amount) !== pAmt) continue;
     const tDay = dayNumber(tx.date);
@@ -40,34 +76,55 @@ export function findCrossSourceDuplicate(parsed, existingTransactions = []) {
   return null;
 }
 
-function pickDefaultAccount(parsed, accounts = []) {
-  if (parsed?.accountId && accounts.some((a) => a.id === parsed.accountId && !a.archived)) {
+/**
+ * Selecciona la cuenta activa por defecto para una captura según su medio de pago.
+ * Prioriza cuentas bancarias (o tarjetas de débito vinculadas a un banco activo)
+ * para que gastos de Google Wallet y transferencias actualicen el saldo real del banco.
+ * @param {object} parsed
+ * @param {Array<object>} accounts
+ * @returns {string|null}
+ */
+export function pickDefaultAccount(parsed, accounts = []) {
+  const active = (accounts || []).filter((a) => a && !a.archived);
+  if (active.length === 0) return null;
+
+  if (parsed?.accountId && active.some((a) => a.id === parsed.accountId)) {
     return parsed.accountId;
   }
-  const active = accounts.filter((a) => !a.archived);
-  if (parsed?.paymentMethod === 'debit_card') {
-    const deb = active.find((a) => a.type === 'debit_card');
-    if (deb) return deb.id;
+
+  const activeBankIds = new Set(active.filter((a) => a.type === 'bank').map((a) => a.id));
+  const linkedDebit = active.find(
+    (a) => a.type === 'debit_card' && a.linkedAccountId && activeBankIds.has(a.linkedAccountId)
+  );
+  const activeBank = active.find((a) => a.type === 'bank');
+  const anyDebit = active.find((a) => a.type === 'debit_card');
+
+  if (parsed?.paymentMethod === 'transfer') {
+    if (activeBank) return activeBank.id;
+    const wallet = active.find((a) => a.type === 'wallet');
+    if (wallet) return wallet.id;
   }
+
+  if (parsed?.paymentMethod === 'debit_card') {
+    if (linkedDebit) return linkedDebit.id;
+    if (activeBank) return activeBank.id;
+    if (anyDebit) return anyDebit.id;
+  }
+
   if (parsed?.paymentMethod === 'credit_card') {
     const cc = active.find((a) => a.type === 'credit_card');
     if (cc) return cc.id;
   }
-  if (parsed?.paymentMethod === 'transfer') {
-    const bank = active.find((a) => a.type === 'bank' || a.type === 'wallet');
-    if (bank) return bank.id;
-  }
-  return active.find((a) => a.type === 'debit_card')?.id
-    || active.find((a) => a.type === 'bank')?.id
-    || active[0]?.id
-    || null;
+
+  return linkedDebit?.id || activeBank?.id || anyDebit?.id || active[0]?.id || null;
 }
 
 let inFlight = false;
 
 /**
- * Sincroniza la bandeja remota (Google Apps Script Bridge), aplica parser + reglas + dedup
- * multi-fuente y anota automáticamente los movimientos cuando `bridge.autoApprove !== false`.
+ * Sincroniza la bandeja remota (Google Apps Script Bridge), aplica filtro estricto de fuentes
+ * (solo Google Wallet + correos de transferencia), parser + reglas + dedup multi-fuente
+ * y anota automáticamente los movimientos cuando `bridge.autoApprove !== false`.
  */
 export async function syncBridgeNow(ctx, { silent = false, urlOverride, tokenOverride } = {}) {
   if (inFlight) return { ok: false, busy: true };
@@ -103,7 +160,7 @@ export async function syncBridgeNow(ctx, { silent = false, urlOverride, tokenOve
       if (!silent) {
         ctx.modal?.showToast?.('No hay capturas nuevas para sincronizar.', 'info');
       }
-      return { ok: true, fetched: 0, autoApproved: 0, pending: 0, duplicates: 0 };
+      return { ok: true, fetched: 0, autoApproved: 0, pending: 0, duplicates: 0, dismissed: 0 };
     }
 
     const [accounts, captureInbox, existingTx, rules] = await Promise.all([
@@ -121,6 +178,7 @@ export async function syncBridgeNow(ctx, { silent = false, urlOverride, tokenOve
     let autoApproved = 0;
     let pending = 0;
     let duplicates = 0;
+    let dismissed = 0;
 
     for (const ri of remoteItems) {
       const id = String(ri.id || ctx.db.uid('cap'));
@@ -130,10 +188,32 @@ export async function syncBridgeNow(ctx, { silent = false, urlOverride, tokenOve
       const rawText = String(ri.rawText || ri.text || '').trim();
       const sourceApp = String(ri.sourceApp || '');
       const source = ri.source === 'email' ? 'email' : 'android';
-      const defaultDate = ri.receivedAt ? String(ri.receivedAt).slice(0, 10) : ctx.format.todayISO();
+      const defaultDate = normalizeReceivedDate(ri.receivedAt, ctx.format.todayISO());
 
-      const parsed = parseBankText(rawText, { accounts, defaultDate, sourceApp });
-      const dup = findCrossSourceDuplicate(parsed, localTxPool);
+      const parsed = parseBankText(rawText, { accounts, defaultDate, sourceApp, source });
+      const eligibility = evaluateCaptureEligibility({ source, sourceApp, rawText, parsed });
+
+      if (!eligibility.allowed) {
+        dismissed++;
+        inboxToSave.push({
+          id,
+          rawText,
+          source,
+          sourceApp,
+          receivedAt: ri.receivedAt || new Date().toISOString(),
+          status: 'dismissed',
+          dismissReason: eligibility.reason,
+          parsed,
+        });
+        continue;
+      }
+
+      if (eligibility.transferDirection) {
+        parsed.kind = eligibility.transferDirection;
+        parsed.paymentMethod = 'transfer';
+      }
+
+      const dup = findCrossSourceDuplicate({ ...parsed, source }, localTxPool);
 
       if (dup) {
         duplicates++;
@@ -144,6 +224,7 @@ export async function syncBridgeNow(ctx, { silent = false, urlOverride, tokenOve
           sourceApp,
           receivedAt: ri.receivedAt || new Date().toISOString(),
           status: 'dismissed',
+          dismissReason: 'duplicate',
           duplicateOf: dup.id,
           parsed,
         });
@@ -199,7 +280,7 @@ export async function syncBridgeNow(ctx, { silent = false, urlOverride, tokenOve
       await ctx.db.putMany('captureInbox', inboxToSave);
     }
 
-    // Marcar como sincronizadas en Google Sheets
+    // Marcar como sincronizadas en Google Sheets (incluyendo descartadas para no re-descargarlas)
     await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
@@ -214,8 +295,8 @@ export async function syncBridgeNow(ctx, { silent = false, urlOverride, tokenOve
       lastSyncAt: new Date().toISOString(),
     });
 
-    if (autoApproved > 0 || pending > 0 || duplicates > 0) {
-      ctx.eventBus.emit('capture:synced', { autoApproved, pending, duplicates });
+    if (autoApproved > 0 || pending > 0 || duplicates > 0 || dismissed > 0) {
+      ctx.eventBus.emit('capture:synced', { autoApproved, pending, duplicates, dismissed });
       ctx.eventBus.emit('data:changed', { store: 'captureInbox' });
     }
 
@@ -224,13 +305,14 @@ export async function syncBridgeNow(ctx, { silent = false, urlOverride, tokenOve
       if (autoApproved > 0) parts.push(`${autoApproved} anotado(s) automáticamente`);
       if (pending > 0) parts.push(`${pending} para revisar`);
       if (duplicates > 0) parts.push(`${duplicates} duplicado(s) omitido(s)`);
+      if (!silent && dismissed > 0) parts.push(`${dismissed} descartado(s) por filtro`);
       ctx.modal?.showToast?.(
         parts.length > 0 ? parts.join(' · ') : 'Todo al día',
         autoApproved > 0 ? 'success' : 'info'
       );
     }
 
-    return { ok: true, fetched: remoteItems.length, autoApproved, pending, duplicates };
+    return { ok: true, fetched: remoteItems.length, autoApproved, pending, duplicates, dismissed };
   } catch (err) {
     if (!silent) {
       ctx.modal?.showToast?.(`Error al sincronizar: ${err.message}`, 'error', 4500);

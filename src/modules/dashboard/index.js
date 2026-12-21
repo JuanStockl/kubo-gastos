@@ -1,5 +1,6 @@
-// Dashboard principal de Kubo: Disponible Seguro, desglose por medio de pago,
-// alertas accionables, host dinámico de widgets de módulos y últimos movimientos.
+// Dashboard principal de Kubo: Saldo real del banco, plan del hogar,
+// flujo mensual, alertas accionables, desglose por medio de pago,
+// host dinámico de widgets de módulos y últimos movimientos.
 import { diffDaysISO, getCardCycleWindow, getCardStatementSummary, getDueDateForPeriod, shiftYM } from '../accounts/cardCycle.js';
 
 const METHOD_META = [
@@ -114,7 +115,7 @@ function buildAlerts({ accounts, transactions, recurring, budgets, categories, c
 export default {
   id: 'dashboard',
   name: 'Inicio',
-  description: 'Resumen financiero, disponible seguro, desglose por medio de pago y alertas.',
+  description: 'Saldo real del banco, plan del hogar, flujo mensual, desglose por medio de pago y alertas.',
   icon: 'home',
   core: true,
   enabledByDefault: true,
@@ -140,11 +141,17 @@ export default {
       const today = ctx.format.todayISO();
       const isEmpty = accounts.length === 0 && transactions.length === 0;
 
-      const safe = ctx.ledger.computeSafeToSpend({ accounts, transactions, recurring, monthYM }) || {};
-      const liquidCash = safe.liquidTotal ?? 0;
-      const cardDue = safe.cardCommitments ?? 0;
-      const pendingRec = safe.recurringCommitments ?? 0;
-      const safeAmount = safe.safeToSpend ?? (liquidCash - cardDue - pendingRec);
+      const bankBalance = ctx.ledger.computeBankBalance(accounts, transactions);
+      const bankTotal = bankBalance.total ?? 0;
+      const bankCount = bankBalance.bankAccounts?.length || 0;
+      let bankSubtitle = '';
+      if (bankCount === 1 && bankBalance.primaryAccount?.name) {
+        bankSubtitle = bankBalance.primaryAccount.name;
+      } else if (bankCount > 1) {
+        bankSubtitle = bankBalance.sourceType === 'bank'
+          ? `${bankCount} cuentas bancarias`
+          : `${bankCount} cuentas`;
+      }
 
       const summary = ctx.ledger.computeMonthlySummary(transactions, monthYM) || {};
       const income = summary.totalIncome ?? 0;
@@ -199,7 +206,7 @@ export default {
 
         planHtml = `
           <div class="card stack" style="gap:12px;">
-            <div class="row space-between">
+            <div class="row space-between" style="flex-wrap:wrap; gap:6px;">
               <h3 style="margin:0; font-size:0.98rem;">Plan del Hogar y Ahorro Real</h3>
               <span class="badge badge-income">Sobra real: ${esc(fmt(realAvailable))}</span>
             </div>
@@ -281,31 +288,47 @@ export default {
             </div>
           ` : ''}
 
-          <!-- Hero Disponible Seguro -->
-          <div class="hero-card stack" style="gap:14px;">
-            <div class="row space-between" style="align-items:center;">
-              <span style="font-size:0.84rem; font-weight:600; opacity:0.9;">Disponible seguro</span>
-              <div class="row" style="gap:4px; align-items:center;">
-                <button type="button" class="btn btn-ghost btn-sm" style="color:#f8fafc; min-height:30px; padding:0 8px;" data-d-delta="-1" aria-label="Mes anterior">‹</button>
-                <span style="font-size:0.82rem; font-weight:650; min-width:110px; text-align:center;">${esc(formatMonthLabel(monthYM))}</span>
-                <button type="button" class="btn btn-ghost btn-sm" style="color:#f8fafc; min-height:30px; padding:0 8px;" data-d-delta="1" aria-label="Mes siguiente">›</button>
+          <!-- Hero Saldo del Banco -->
+          <div class="hero-card stack" style="gap:10px;">
+            <div class="hero-card-head">
+              <span class="hero-card-label">Saldo del banco</span>
+              ${bankSubtitle ? `<span class="hero-card-account">${esc(bankSubtitle)}</span>` : ''}
+            </div>
+
+            <div class="hero-value" style="color:${bankTotal < 0 ? '#fecaca' : '#ffffff'};">
+              ${esc(fmt(bankTotal))}
+            </div>
+          </div>
+
+          ${planHtml}
+
+          <!-- Flujo del mes -->
+          <div class="card stack" style="gap:12px;">
+            <div class="row space-between" style="flex-wrap:wrap; gap:8px;">
+              <h3 style="margin:0; font-size:0.98rem;">Flujo del mes</h3>
+              <div class="month-switcher" role="group" aria-label="Selector de mes">
+                <button type="button" class="month-switcher-btn" data-d-delta="-1" aria-label="Mes anterior">‹</button>
+                <span class="month-switcher-label">${esc(formatMonthLabel(monthYM))}</span>
+                <button type="button" class="month-switcher-btn" data-d-delta="1" aria-label="Mes siguiente">›</button>
               </div>
             </div>
-
-            <div class="hero-value" style="color:${safeAmount < 0 ? '#fecaca' : '#ffffff'};">
-              ${esc(fmt(safeAmount))}
+            <div class="flow-metrics">
+              <div class="flow-metric">
+                <div class="flow-metric-label">Ingresos</div>
+                <strong class="amount-pos flow-metric-value">+${esc(fmt(income))}</strong>
+              </div>
+              <div class="flow-metric">
+                <div class="flow-metric-label">Gastos</div>
+                <strong class="amount-neg flow-metric-value">-${esc(fmt(expenses))}</strong>
+              </div>
+              <div class="flow-metric">
+                <div class="flow-metric-label">Balance</div>
+                <strong class="${netFlow < 0 ? 'amount-neg' : 'amount-pos'} flow-metric-value">${esc(fmt(netFlow))}</strong>
+              </div>
             </div>
-
-            <div class="row" style="flex-wrap:wrap; gap:6px;">
-              <span class="pill" style="background:rgba(255,255,255,0.16); color:#ffffff; border-color:transparent; font-size:0.74rem; min-height:30px; padding:0 10px;">
-                Liquidez: <strong>${esc(fmt(liquidCash))}</strong>
-              </span>
-              <span class="pill" style="background:rgba(255,255,255,0.16); color:#ffffff; border-color:transparent; font-size:0.74rem; min-height:30px; padding:0 10px;">
-                Resúmenes TC: <strong>-${esc(fmt(cardDue))}</strong>
-              </span>
-              <span class="pill" style="background:rgba(255,255,255,0.16); color:#ffffff; border-color:transparent; font-size:0.74rem; min-height:30px; padding:0 10px;">
-                Fijos pend.: <strong>-${esc(fmt(pendingRec))}</strong>
-              </span>
+            <div class="row space-between muted" style="font-size:0.75rem; border-top:1px solid var(--border, #e5e7eb); padding-top:8px; flex-wrap:wrap; gap:6px;">
+              <span>Transf. internas: ${esc(fmt(transfersTotal))} (no duplican gastos)</span>
+              <span>Pagos TC: ${esc(fmt(cardPaymentsTotal))}</span>
             </div>
           </div>
 
@@ -324,34 +347,6 @@ export default {
               `).join('')}
             </div>
           ` : ''}
-
-          <!-- Flujo del mes -->
-          <div class="card stack" style="gap:10px;">
-            <div class="row space-between">
-              <h3 style="margin:0; font-size:0.98rem;">Flujo del mes</h3>
-              <span class="badge">${esc(formatMonthLabel(monthYM))}</span>
-            </div>
-            <div class="grid-3" style="gap:8px; text-align:center;">
-              <div>
-                <div class="muted" style="font-size:0.72rem;">Ingresos</div>
-                <strong class="amount-pos" style="font-size:0.95rem;">+${esc(fmt(income))}</strong>
-              </div>
-              <div>
-                <div class="muted" style="font-size:0.72rem;">Gastos</div>
-                <strong class="amount-neg" style="font-size:0.95rem;">-${esc(fmt(expenses))}</strong>
-              </div>
-              <div>
-                <div class="muted" style="font-size:0.72rem;">Balance</div>
-                <strong class="${netFlow < 0 ? 'amount-neg' : 'amount-pos'}" style="font-size:0.95rem;">${esc(fmt(netFlow))}</strong>
-              </div>
-            </div>
-            <div class="row space-between muted" style="font-size:0.75rem; border-top:1px solid var(--border, #e5e7eb); padding-top:8px; flex-wrap:wrap; gap:6px;">
-              <span>Transf. internas: ${esc(fmt(transfersTotal))} (no duplican gastos)</span>
-              <span>Pagos TC: ${esc(fmt(cardPaymentsTotal))}</span>
-            </div>
-          </div>
-
-          ${planHtml}
 
           <!-- Desglose por Medio de Pago -->
           <div class="card stack" style="gap:12px;">
